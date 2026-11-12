@@ -24,7 +24,7 @@ function getToday() {
   return `${year}-${month}-${day}`;
 }
 
-function App() {
+function App({ theme, toggleTheme }) {
   const [page, setPage] = useState("Dashboard");
 
   // Firebase data
@@ -57,6 +57,7 @@ function App() {
 
   // Collection form
   const [selectedSupplier, setSelectedSupplier] = useState("");
+  const [collectionSupplierSearch, setCollectionSupplierSearch] = useState("");
   const [collectionDate, setCollectionDate] = useState(getToday());
   const [weight, setWeight] = useState("");
 
@@ -64,6 +65,8 @@ function App() {
   const [selectedMonth, setSelectedMonth] = useState(
     getToday().slice(0, 7)
   );
+
+  const [selectedReportSupplier, setSelectedReportSupplier] = useState("");
 
   const [saving, setSaving] = useState(false);
   const [exporting, setExporting] = useState(null);
@@ -384,6 +387,18 @@ function App() {
     0
   );
 
+  // Individual supplier report uses the same correction-aware weight calculation.
+  const individualSupplier = suppliers.find(
+    (supplier) => supplier.id === selectedReportSupplier
+  );
+  const individualRecords = monthlyRecords
+    .filter((record) => record.supplierId === selectedReportSupplier)
+    .sort((a, b) => (a.date || "").localeCompare(b.date || ""));
+  const individualTotal = individualRecords.reduce(
+    (total, record) => total + effectiveWeight(record),
+    0
+  );
+
   // Report data uses effective (corrected) weights, matching the Monthly Reports UI.
   const exportReady =
     suppliersLoaded && collectionsLoaded && correctionsLoaded && !dataError;
@@ -526,15 +541,118 @@ function App() {
     }
   };
 
+  const exportIndividualExcel = async () => {
+    if (!exportReady || exporting || !individualSupplier) return;
+    setExporting("individualExcel");
+    try {
+      const { default: writeExcelFile } = await import("write-excel-file/browser");
+      const header = (value) => ({
+        value,
+        fontWeight: "bold",
+        backgroundColor: "#174D36",
+        textColor: "#FFFFFF",
+      });
+      const numberCell = (value) => ({
+        value: Number(value.toFixed(2)), format: "0.00",
+      });
+      const rows = [
+        ["TeaCollect - Individual Supplier Monthly Report"],
+        ["Month", selectedMonth],
+        ["Supplier ID", individualSupplier.id],
+        ["Supplier Name", individualSupplier.name],
+        ["Deliveries", individualRecords.length],
+        ["Monthly Total (kg)", numberCell(individualTotal)],
+        [],
+        [header("Date"), header("Original (kg)"), header("Final (kg)"), header("Status"), header("Correction Reason")],
+        ...individualRecords.map((record) => {
+          const correction = correctionById.get(record.id);
+          return [
+            record.date,
+            numberCell(Number(record.weightKg)),
+            numberCell(effectiveWeight(record)),
+            correction ? "Corrected" : "Original",
+            correction?.reason || "",
+          ];
+        }),
+        ["MONTHLY TOTAL", "", numberCell(individualTotal)],
+      ];
+      await writeExcelFile(rows, {
+        columns: [{ width: 25 }, { width: 23 }, { width: 23 }, { width: 18 }, { width: 45 }],
+        fileName: `TeaCollect_${individualSupplier.id}_${selectedMonth}.xlsx`,
+      });
+    } catch (error) {
+      console.error("Individual Excel export failed:", error);
+      alert("Unable to export individual Excel report.");
+    } finally {
+      setExporting(null);
+    }
+  };
+
+  const exportIndividualPDF = async () => {
+    if (!exportReady || exporting || !individualSupplier) return;
+    setExporting("individualPDF");
+    try {
+      const [{ jsPDF }, { autoTable }] = await Promise.all([
+        import("jspdf"),
+        import("jspdf-autotable"),
+      ]);
+      const pdf = new jsPDF({ orientation: "portrait", unit: "mm", format: "a4" });
+      pdf.setTextColor(23, 77, 54);
+      pdf.setFont("helvetica", "bold");
+      pdf.setFontSize(16);
+      pdf.text("TeaCollect - Individual Supplier Monthly Report", 14, 19);
+      pdf.setFont("helvetica", "normal");
+      pdf.setFontSize(11);
+      pdf.text(`Supplier: ${individualSupplier.id} - ${individualSupplier.name}`, 14, 30);
+      pdf.text(`Month: ${selectedMonth}`, 14, 38);
+      pdf.text(`Deliveries: ${individualRecords.length}`, 14, 46);
+      pdf.text(`Monthly Total: ${individualTotal.toFixed(2)} kg`, 14, 54);
+      pdf.setFontSize(9);
+      pdf.text("Final weights include approved corrections.", 14, 62);
+      autoTable(pdf, {
+        startY: 68,
+        margin: { left: 14, right: 14 },
+        theme: "striped",
+        head: [["Date", "Original (kg)", "Final (kg)", "Status"]],
+        body: individualRecords.map((record) => [
+          record.date,
+          Number(record.weightKg).toFixed(2),
+          effectiveWeight(record).toFixed(2),
+          correctionById.has(record.id) ? "Corrected" : "Original",
+        ]),
+        foot: [["MONTHLY TOTAL", "", individualTotal.toFixed(2), ""]],
+        headStyles: { fillColor: [23, 77, 54] },
+        footStyles: { fillColor: [232, 243, 235], textColor: [23, 77, 54], fontStyle: "bold" },
+        styles: { font: "helvetica", fontSize: 10, cellPadding: 3 },
+      });
+      pdf.save(`TeaCollect_${individualSupplier.id}_${selectedMonth}.pdf`);
+    } catch (error) {
+      console.error("Individual PDF export failed:", error);
+      alert("Unable to export individual PDF report.");
+    } finally {
+      setExporting(null);
+    }
+  };
+
+  // Filter the Add Collection supplier list by ID or name.
+  const normalizedCollectionSearch = collectionSupplierSearch.trim().toLowerCase();
+  const matchingCollectionSuppliers = suppliers.filter((supplier) =>
+    String(supplier.id ?? "").toLowerCase().includes(normalizedCollectionSearch) ||
+    String(supplier.name ?? "").toLowerCase().includes(normalizedCollectionSearch)
+  );
+
   const menus = [
     "Dashboard",
     "Suppliers",
     "Add Collection",
     "Monthly Reports",
+    "Individual Supplier Report",
   ];
 
   return (
-    <div className="app">
+    
+<div className={`app ${theme}`}>
+
       {/* Sidebar */}
       <aside className="sidebar">
         <h2>🍃 TeaCollect</h2>
@@ -571,7 +689,25 @@ function App() {
 
       {/* Main Content */}
       <main className="content">
-        <h1>{page}</h1>
+        
+<div className="page-header">
+  <h1>{page}</h1>
+
+  <button
+    type="button"
+    className="theme-toggle"
+    onClick={toggleTheme}
+    aria-label={
+      theme === "light"
+        ? "Switch to dark mode"
+        : "Switch to light mode"
+    }
+    aria-pressed={theme === "dark"}
+  >
+    {theme === "light" ? "🌙 Dark Mode" : "☀️ Light Mode"}
+  </button>
+</div>
+
         <p>Tea Leaf Collection Management System</p>
 
         {dataError && (
@@ -773,29 +909,45 @@ suppliers
               className="collection-form"
               onSubmit={addCollection}
             >
-              <label htmlFor="supplier-select">
-                Select Supplier
+              <label htmlFor="collection-supplier-search">
+                Search Supplier ID or Name
               </label>
+              <input
+                id="collection-supplier-search"
+                type="search"
+                placeholder="e.g. T001 or Kamal"
+                value={collectionSupplierSearch}
+                onChange={(e) => {
+                  setCollectionSupplierSearch(e.target.value);
+                  setSelectedSupplier("");
+                }}
+                autoComplete="off"
+              />
 
+              <label htmlFor="supplier-select">Select Supplier</label>
               <select
                 id="supplier-select"
                 value={selectedSupplier}
-                onChange={(e) =>
-                  setSelectedSupplier(e.target.value)
-                }
+                onChange={(e) => setSelectedSupplier(e.target.value)}
                 required
               >
                 <option value="">Choose Supplier</option>
-
-                {suppliers.map((supplier) => (
-                  <option
-                    key={supplier.id}
-                    value={supplier.id}
-                  >
+                {matchingCollectionSuppliers.map((supplier) => (
+                  <option key={supplier.id} value={supplier.id}>
                     {supplier.id} - {supplier.name}
                   </option>
                 ))}
               </select>
+              {normalizedCollectionSearch && matchingCollectionSuppliers.length === 0 && (
+                <p className="collection-search-note" role="status">
+                  No matching supplier found. Check the ID or name.
+                </p>
+              )}
+              {selectedSupplier && (
+                <p className="collection-search-note" role="status">
+                  Selected: {selectedSupplier} - {suppliers.find((s) => s.id === selectedSupplier)?.name}
+                </p>
+              )}
 
               <label htmlFor="collection-date">
                 Collection Date
@@ -970,6 +1122,105 @@ suppliers
                 </tbody>
               </table>
             </div>
+          </div>
+        )}
+
+        {/* Individual Supplier Monthly Report */}
+        {page === "Individual Supplier Report" && (
+          <div className="card">
+            <h2>Individual Supplier Monthly Report</h2>
+            <p>Select a supplier ID and month to view every delivery and the corrected monthly total.</p>
+
+            <div className="individual-report-filters">
+              <div>
+                <label htmlFor="individual-supplier">Select Supplier ID</label>
+                <select
+                  id="individual-supplier"
+                  value={selectedReportSupplier}
+                  onChange={(e) => setSelectedReportSupplier(e.target.value)}
+                >
+                  <option value="">Choose Supplier</option>
+                  {[...suppliers].sort((a, b) => a.id.localeCompare(b.id)).map((supplier) => (
+                    <option key={supplier.id} value={supplier.id}>
+                      {supplier.id} - {supplier.name}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <label htmlFor="individual-report-month">Select Month</label>
+                <input
+                  id="individual-report-month"
+                  type="month"
+                  value={selectedMonth}
+                  onChange={(e) => setSelectedMonth(e.target.value)}
+                />
+              </div>
+            </div>
+
+            {!exportReady ? (
+              <p className="data-error">Report data is still loading or could not be loaded.</p>
+            ) : !individualSupplier ? (
+              <p className="individual-empty">Choose a Supplier ID to view their monthly report.</p>
+            ) : (
+              <>
+                <div className="individual-report-summary">
+                  <h3>{individualSupplier.id} - {individualSupplier.name}</h3>
+                  <p>Reporting month: {selectedMonth}</p>
+                  <div className="individual-report-metrics">
+                    <div><span>Total Deliveries</span><strong>{individualRecords.length}</strong></div>
+                    <div><span>Monthly Tea Collection</span><strong>{individualTotal.toFixed(2)} kg</strong></div>
+                  </div>
+                </div>
+
+                <div className="report-export-actions">
+                  <button
+                    type="button"
+                    className="report-export-btn excel-export-btn"
+                    disabled={!exportReady || !!exporting}
+                    onClick={exportIndividualExcel}
+                  >
+                    {exporting === "individualExcel" ? "Preparing Excel..." : "Export Supplier Excel (.xlsx)"}
+                  </button>
+                  <button
+                    type="button"
+                    className="report-export-btn pdf-export-btn"
+                    disabled={!exportReady || !!exporting}
+                    onClick={exportIndividualPDF}
+                  >
+                    {exporting === "individualPDF" ? "Preparing PDF..." : "Export Supplier PDF (.pdf)"}
+                  </button>
+                </div>
+
+                <h2>Daily Collection Details</h2>
+                <div className="table-wrapper">
+                  <table>
+                    <thead>
+                      <tr>
+                        <th>Date</th>
+                        <th>Original Weight (kg)</th>
+                        <th>Final Weight (kg)</th>
+                        <th>Status</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {individualRecords.length === 0 ? (
+                        <tr><td colSpan="4">No deliveries recorded for this supplier in the selected month.</td></tr>
+                      ) : (
+                        individualRecords.map((record) => (
+                          <tr key={record.id}>
+                            <td>{record.date}</td>
+                            <td>{Number(record.weightKg).toFixed(2)}</td>
+                            <td>{effectiveWeight(record).toFixed(2)}</td>
+                            <td>{correctionById.has(record.id) ? "Corrected" : "Original"}</td>
+                          </tr>
+                        ))
+                      )}
+                    </tbody>
+                  </table>
+                </div>
+              </>
+            )}
           </div>
         )}
 

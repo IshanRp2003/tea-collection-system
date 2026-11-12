@@ -1,0 +1,117 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function isAdmin() {
+      return request.auth != null
+        && request.auth.uid == "iOp6gNmStvXnX7IHCbyBkml74AE2";
+    }
+
+    // Supplier Management
+    match /suppliers/{supplierId} {
+
+      allow read: if isAdmin();
+
+      allow create: if isAdmin()
+        && request.resource.data.keys().hasAll([
+          "id", "name", "phone", "address"
+        ])
+        && request.resource.data.keys().hasOnly([
+          "id", "name", "phone", "address"
+        ])
+        && request.resource.data.id == supplierId
+        && request.resource.data.name is string
+        && request.resource.data.name.size() > 0
+        && request.resource.data.phone is string
+        && request.resource.data.address is string;
+
+      allow update: if isAdmin()
+        && request.resource.data.keys().hasOnly([
+          "id", "name", "phone", "address"
+        ])
+        && request.resource.data.keys().hasAll([
+          "id", "name", "phone", "address"
+        ])
+        && request.resource.data.id == resource.data.id
+        && request.resource.data.id == supplierId
+        && request.resource.data.name is string
+        && request.resource.data.name.size() > 0
+        && request.resource.data.phone is string
+        && request.resource.data.address is string;
+
+      allow delete: if false;
+    }
+
+    // Daily Tea Leaf Collections
+    match /teaCollections/{collectionId} {
+
+      allow read: if isAdmin();
+
+      allow create: if isAdmin()
+        && request.resource.data.keys().hasAll([
+          "supplierId", "date", "weightKg", "createdAt"
+        ])
+        && request.resource.data.keys().hasOnly([
+          "supplierId", "date", "weightKg", "createdAt"
+        ])
+        && request.resource.data.supplierId is string
+        && exists(
+          /databases/$(database)/documents/suppliers/$(request.resource.data.supplierId)
+        )
+        && request.resource.data.date is string
+        && request.resource.data.date.matches(
+          '^[0-9]{4}-[0-9]{2}-[0-9]{2}$'
+        )
+        && request.resource.data.weightKg is number
+        && request.resource.data.weightKg > 0
+        && request.resource.data.weightKg <= 10000
+        && request.resource.data.createdAt == request.time;
+
+      allow update, delete: if false;
+    }
+
+    // Collection Correction History
+    match /collectionCorrections/{collectionId} {
+
+      allow read: if isAdmin();
+
+      allow create: if isAdmin()
+        && request.resource.data.keys().hasAll([
+          "supplierId", "originalWeightKg", "correctedWeightKg",
+          "reason", "correctedAt", "correctedBy"
+        ])
+        && request.resource.data.keys().hasOnly([
+          "supplierId", "originalWeightKg", "correctedWeightKg",
+          "reason", "correctedAt", "correctedBy"
+        ])
+        && exists(
+          /databases/$(database)/documents/teaCollections/$(collectionId)
+        )
+        && request.resource.data.supplierId ==
+          get(
+            /databases/$(database)/documents/teaCollections/$(collectionId)
+          ).data.supplierId
+        && request.resource.data.originalWeightKg ==
+          get(
+            /databases/$(database)/documents/teaCollections/$(collectionId)
+          ).data.weightKg
+        && request.resource.data.correctedWeightKg is number
+        && request.resource.data.correctedWeightKg > 0
+        && request.resource.data.correctedWeightKg <= 10000
+        && request.resource.data.correctedWeightKg !=
+          request.resource.data.originalWeightKg
+        && request.resource.data.reason is string
+        && request.resource.data.reason.size() >= 3
+        && request.resource.data.reason.size() <= 500
+        && request.resource.data.correctedBy == request.auth.uid
+        && request.resource.data.correctedAt == request.time;
+
+      allow update, delete: if false;
+    }
+
+    // Block access to all other collections
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

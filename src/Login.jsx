@@ -12,7 +12,7 @@ import { auth } from "./firebase";
 import "./App.css";
 
 
-export default function Login() {
+export default function Login({ theme, toggleTheme }) {
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [error, setError] = useState("");
@@ -53,7 +53,14 @@ async function handlePasswordReset() {
 }
 
   return (
-    <div className="login-page">
+    <div className={`app ${theme} login-page`}>
+      <div className="login-theme-actions">
+        <button type="button" className="theme-toggle" onClick={toggleTheme}
+          aria-label={theme === "light" ? "Switch to dark mode" : "Switch to light mode"}
+          aria-pressed={theme === "dark"}>
+          {theme === "light" ? "🌙 Dark Mode" : "☀️ Light Mode"}
+        </button>
+      </div>
       <form className="login-card" onSubmit={handleLogin}>
         <h1>🍃 TeaCollect</h1>
         <p>Factory Staff Login</p>

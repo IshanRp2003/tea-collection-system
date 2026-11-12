@@ -867,3 +867,325 @@ button:focus-visible {
     transition: none;
   }
 }
+/* Individual Supplier Monthly Report */
+.individual-report-filters {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 18px;
+  max-width: 850px;
+  margin: 25px 0;
+}
+.individual-report-filters > div { display: flex; flex-direction: column; gap: 10px; }
+.individual-report-filters label { color: #174d36; font-weight: 600; }
+.individual-report-filters select,
+.individual-report-filters input {
+  width: 100%;
+  min-width: 0;
+  padding: 14px;
+  border: 1px solid #d5ded7;
+  border-radius: 9px;
+  background: #fff;
+  color: #26382c;
+  font: inherit;
+}
+.individual-report-filters select:focus,
+.individual-report-filters input:focus {
+  outline: 2px solid #86c9a2;
+}
+.individual-report-summary {
+  background: #e8f3eb;
+  border-radius: 12px;
+  padding: 24px;
+  margin: 25px 0;
+}
+.individual-report-summary h3 { color: #174d36; margin: 0 0 8px; }
+.individual-report-summary p { color: #54725d; margin: 0 0 20px; }
+.individual-report-metrics { display: flex; flex-wrap: wrap; gap: 28px; }
+.individual-report-metrics > div { display: flex; flex-direction: column; gap: 6px; }
+.individual-report-metrics span { color: #52685a; font-size: 14px; }
+.individual-report-metrics strong { color: #218454; font-size: 25px; }
+.individual-empty { padding: 24px; border-radius: 10px; background: #f1f7f2; }
+@media (max-width: 768px) {
+  .individual-report-filters { grid-template-columns: 1fr; }
+  .individual-report-summary { padding: 18px; }
+}
+/* Add Collection: searchable supplier selector */
+.collection-form input[type="search"] {
+  width: 100%;
+  padding: 14px;
+  border: 1px solid #d5ded7;
+  border-radius: 8px;
+  background: white;
+  color: #26382c;
+  font-size: 15px;
+}
+.collection-search-note {
+  margin: -2px 0 4px;
+  font-size: 14px;
+  color: #17633f;
+}
+
+/* ===================================
+   TEACOLLECT LIGHT & DARK MODE
+=================================== */
+
+/* Light Mode Variables */
+
+.app.light {
+  --theme-bg: #f4f7f3;
+  --theme-card: #ffffff;
+  --theme-text: #26382c;
+  --theme-muted: #66756b;
+  --theme-heading: #174d36;
+  --theme-accent: #218454;
+  --theme-border: #d5ded7;
+  --theme-soft: #e8f3eb;
+  --theme-input: #ffffff;
+  --theme-sidebar: #174d36;
+}
+
+/* Dark Mode Variables */
+
+.app.dark {
+  --theme-bg: #111c19;
+  --theme-card: #20332b;
+  --theme-text: #e8f4eb;
+  --theme-muted: #b5c9bc;
+  --theme-heading: #86ddb0;
+  --theme-accent: #7be1ab;
+  --theme-border: #405d4d;
+  --theme-soft: #2a4638;
+  --theme-input: #263d32;
+  --theme-sidebar: #0b2920;
+}
+
+/* Main Background */
+
+.app {
+  background: var(--theme-bg);
+  color: var(--theme-text);
+  transition: background 0.25s ease, color 0.25s ease;
+}
+
+.app .content {
+  background: var(--theme-bg);
+  color: var(--theme-text);
+}
+
+/* Page Header */
+
+.page-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 20px;
+  margin-bottom: 10px;
+}
+
+.app .page-header h1 {
+  margin: 0;
+  color: var(--theme-heading);
+}
+
+/* Theme Toggle Button */
+
+.theme-toggle {
+  background: var(--theme-card);
+  color: var(--theme-text);
+  border: 1px solid var(--theme-border);
+  border-radius: 30px;
+  padding: 12px 20px;
+  font-weight: 600;
+  font-size: 14px;
+  cursor: pointer;
+  white-space: nowrap;
+  box-shadow: 0 3px 12px rgba(0, 0, 0, 0.07);
+}
+
+.theme-toggle:hover {
+  border-color: var(--theme-accent);
+  transform: translateY(-2px);
+}
+
+/* Sidebar */
+
+.app .sidebar {
+  background: var(--theme-sidebar);
+}
+
+.app.dark .sidebar nav button {
+  color: #eaf5ed;
+}
+
+.app.dark .sidebar nav button.active,
+.app.dark .sidebar nav button:hover {
+  background: #285b42;
+}
+
+/* Dashboard Cards and Content Cards */
+
+.app .card,
+.app .login-card {
+  background: var(--theme-card);
+  color: var(--theme-text);
+  border: 1px solid var(--theme-border);
+}
+
+.app .card h2,
+.app .card h3,
+.app .content h2,
+.app .content h3 {
+  color: var(--theme-heading);
+}
+
+.app .content > p,
+.app .card p {
+  color: var(--theme-muted);
+}
+
+.app .cards .card h2,
+.app .report-summary h2 {
+  color: var(--theme-accent);
+}
+
+/* Input and Form Fields */
+
+.app input,
+.app select,
+.app textarea {
+  background: var(--theme-input);
+  color: var(--theme-text);
+  border-color: var(--theme-border);
+}
+
+.app input::placeholder,
+.app textarea::placeholder {
+  color: var(--theme-muted);
+}
+
+.app .collection-form label,
+.app .month-filter label,
+.app .edit-panel label,
+.app .content label {
+  color: var(--theme-heading);
+}
+
+.app input:focus,
+.app select:focus,
+.app textarea:focus {
+  border-color: var(--theme-accent);
+}
+
+/* Tables */
+
+.app table {
+  color: var(--theme-text);
+}
+
+.app thead,
+.app .table-wrapper thead {
+  background: var(--theme-soft);
+}
+
+.app th {
+  color: var(--theme-heading);
+  border-color: var(--theme-border);
+}
+
+.app td {
+  color: var(--theme-text);
+  border-color: var(--theme-border);
+}
+
+.app tbody tr:hover,
+.app .table-wrapper tbody tr:hover {
+  background: var(--theme-soft);
+}
+
+/* Report Summary and Edit Forms */
+
+.app .report-summary,
+.app .edit-panel {
+  background: var(--theme-soft);
+  color: var(--theme-text);
+}
+
+.app .report-summary h2 {
+  color: var(--theme-accent);
+}
+
+/* Supplier Search */
+
+.app .supplier-search {
+  background: var(--theme-input);
+  color: var(--theme-text);
+}
+
+/* Secondary Buttons */
+
+.app.dark .edit-btn {
+  background: #345943;
+  color: #e7fff0;
+  border-color: #527a61;
+}
+
+.app.dark .cancel-btn {
+  background: #455a4d;
+  color: white;
+}
+
+/* Mobile Responsive */
+
+@media (max-width: 768px) {
+  .page-header {
+    align-items: flex-start;
+    flex-wrap: wrap;
+  }
+
+  .theme-toggle {
+    padding: 10px 15px;
+    font-size: 13px;
+    margin-left: auto;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .app,
+  .theme-toggle {
+    transition: none;
+  }
+}
+
+/* Shared theme coverage for authentication, reports and narrow screens. */
+:root { color-scheme: light; }
+:root[data-theme="dark"] { color-scheme: dark; background: #111c19; }
+.app .panel,
+.app .individual-report-summary,
+.app .individual-empty { background: var(--theme-soft); color: var(--theme-text); }
+.app th { background: var(--theme-soft); }
+.app .individual-report-summary h3 { color: var(--theme-heading); }
+.app .individual-report-summary p,
+.app .individual-report-metrics span,
+.app .content > p { color: var(--theme-muted); }
+.app .individual-report-metrics strong,
+.app .correction-note,
+.app .collection-search-note { color: var(--theme-accent); }
+.app.login-page { position: relative; flex-direction: column; background: var(--theme-bg); }
+.login-theme-actions { position: absolute; top: 20px; right: 20px; }
+.app .login-card h1 { color: var(--theme-heading); }
+.app .login-card p { color: var(--theme-muted); }
+.app .login-card .reset-btn { color: var(--theme-accent); }
+.app .content { min-width: 0; }
+.app input:disabled { opacity: 0.7; }
+.app.dark .data-error,
+.app.dark .error-message { background: #492c30; color: #ffd6d6; border-color: #99575f; }
+.app.dark .login-card [role="alert"] { color: #ffd6d6; }
+@media (max-width: 600px) {
+  .app.login-page { padding-top: 85px; padding-bottom: 30px; }
+  .app .page-header h1 { overflow-wrap: anywhere; }
+}
+.app .collection-form input[type="search"] {
+  background: var(--theme-input);
+  color: var(--theme-text);
+  border-color: var(--theme-border);
+}
