@@ -1,117 +1,137 @@
 rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
-
-    function isAdmin() {
-      return request.auth != null
-        && request.auth.uid == "iOp6gNmStvXnX7IHCbyBkml74AE2";
+    function signedIn() { return request.auth != null; }
+    function isAdmin() { return signedIn() && request.auth.uid == 'iOp6gNmStvXnX7IHCbyBkml74AE2'; }
+    function hasProfile() { return signedIn() && exists(/databases/$(database)/documents/users/$(request.auth.uid)); }
+    function isStaff() { return hasProfile() && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'staff'; }
+    function isSupplier() { return hasProfile() && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'supplier'; }
+    function ownsSupplier(id) { return isSupplier() && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.supplierId == id; }
+    function canReadSupplier(id) { return isAdmin() || isStaff() || ownsSupplier(id); }
+    function validMonth(month) { return month is string && month.matches('^[0-9]{4}-(0[1-9]|1[0-2])$'); }
+    function validMoney(amount) { return amount is int && amount > 0 && amount <= 100000000000; }
+    function validSupplier(data, id) {
+      return data.keys().hasAll(['id','name','phone','address'])
+        && data.keys().hasOnly(['id','name','phone','address'])
+        && data.id == id && data.name is string && data.name.size() > 0
+        && data.phone is string && data.address is string;
     }
-
-    // Supplier Management
-    match /suppliers/{supplierId} {
-
-      allow read: if isAdmin();
-
-      allow create: if isAdmin()
-        && request.resource.data.keys().hasAll([
-          "id", "name", "phone", "address"
-        ])
-        && request.resource.data.keys().hasOnly([
-          "id", "name", "phone", "address"
-        ])
-        && request.resource.data.id == supplierId
-        && request.resource.data.name is string
-        && request.resource.data.name.size() > 0
-        && request.resource.data.phone is string
-        && request.resource.data.address is string;
-
-      allow update: if isAdmin()
-        && request.resource.data.keys().hasOnly([
-          "id", "name", "phone", "address"
-        ])
-        && request.resource.data.keys().hasAll([
-          "id", "name", "phone", "address"
-        ])
-        && request.resource.data.id == resource.data.id
-        && request.resource.data.id == supplierId
-        && request.resource.data.name is string
-        && request.resource.data.name.size() > 0
-        && request.resource.data.phone is string
-        && request.resource.data.address is string;
-
+    match /users/{uid} {
+      allow get: if isAdmin() || (signedIn() && request.auth.uid == uid);
+      allow list: if isAdmin();
+      allow create, update: if isAdmin() && uid != 'iOp6gNmStvXnX7IHCbyBkml74AE2'
+        && request.resource.data.keys().hasAll(['role','supplierId','updatedBy','updatedAt'])
+        && request.resource.data.keys().hasOnly(['role','supplierId','updatedBy','updatedAt'])
+        && request.resource.data.role in ['supplier','staff','disabled']
+        && ((request.resource.data.role == 'supplier'
+            && request.resource.data.supplierId is string
+            && exists(/databases/$(database)/documents/suppliers/$(request.resource.data.supplierId)))
+          || (request.resource.data.role in ['staff','disabled'] && request.resource.data.supplierId == null))
+        && request.resource.data.updatedBy == request.auth.uid
+        && request.resource.data.updatedAt == request.time;
       allow delete: if false;
     }
-
-    // Daily Tea Leaf Collections
-    match /teaCollections/{collectionId} {
-
-      allow read: if isAdmin();
-
-      allow create: if isAdmin()
-        && request.resource.data.keys().hasAll([
-          "supplierId", "date", "weightKg", "createdAt"
-        ])
-        && request.resource.data.keys().hasOnly([
-          "supplierId", "date", "weightKg", "createdAt"
-        ])
+    match /suppliers/{supplierId} {
+      allow read: if canReadSupplier(supplierId);
+      allow create, update: if isAdmin() && validSupplier(request.resource.data, supplierId);
+      allow delete: if false;
+    }
+    match /teaCollections/{id} {
+      allow read: if canReadSupplier(resource.data.supplierId);
+      allow create: if (isAdmin() || isStaff())
+        && request.resource.data.keys().hasAll(['supplierId','date','weightKg','createdAt'])
+        && request.resource.data.keys().hasOnly(['supplierId','date','weightKg','createdAt'])
         && request.resource.data.supplierId is string
-        && exists(
-          /databases/$(database)/documents/suppliers/$(request.resource.data.supplierId)
-        )
+        && exists(/databases/$(database)/documents/suppliers/$(request.resource.data.supplierId))
         && request.resource.data.date is string
-        && request.resource.data.date.matches(
-          '^[0-9]{4}-[0-9]{2}-[0-9]{2}$'
-        )
-        && request.resource.data.weightKg is number
-        && request.resource.data.weightKg > 0
-        && request.resource.data.weightKg <= 10000
+        && request.resource.data.date.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$')
+        && request.resource.data.weightKg is number && request.resource.data.weightKg > 0 && request.resource.data.weightKg <= 10000
         && request.resource.data.createdAt == request.time;
-
       allow update, delete: if false;
     }
-
-    // Collection Correction History
-    match /collectionCorrections/{collectionId} {
-
-      allow read: if isAdmin();
-
+    function validCorrection(data, id) {
+      let original = get(/databases/$(database)/documents/teaCollections/$(id)).data;
+      return data.supplierId == original.supplierId && data.originalWeightKg == original.weightKg
+        && data.correctedWeightKg is number && data.correctedWeightKg > 0 && data.correctedWeightKg <= 10000
+        && data.correctedWeightKg != original.weightKg
+        && data.reason is string && data.reason.size() >= 3 && data.reason.size() <= 500;
+    }
+    match /correctionRequests/{id} {
+      allow get: if isAdmin() || isStaff() || ownsSupplier(get(/databases/$(database)/documents/teaCollections/$(id)).data.supplierId);
+      allow list: if canReadSupplier(resource.data.supplierId);
+      allow create: if (isAdmin() || isStaff() || ownsSupplier(request.resource.data.supplierId))
+        && request.resource.data.keys().hasAll(['supplierId','originalWeightKg','correctedWeightKg','reason','status','requestedBy','requestedAt','reviewedBy','reviewedAt','reviewNote'])
+        && request.resource.data.keys().hasOnly(['supplierId','originalWeightKg','correctedWeightKg','reason','status','requestedBy','requestedAt','reviewedBy','reviewedAt','reviewNote'])
+        && validCorrection(request.resource.data,id)
+        && !exists(/databases/$(database)/documents/collectionCorrections/$(id))
+        && request.resource.data.status == 'pending'
+        && request.resource.data.requestedBy == request.auth.uid && request.resource.data.requestedAt == request.time
+        && request.resource.data.reviewedBy == null && request.resource.data.reviewedAt == null && request.resource.data.reviewNote == '';
+      allow update: if isAdmin() && resource.data.status == 'pending'
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status','reviewedBy','reviewedAt','reviewNote'])
+        && request.resource.data.status in ['approved','rejected']
+        && request.resource.data.reviewedBy == request.auth.uid && request.resource.data.reviewedAt == request.time
+        && request.resource.data.reviewNote is string && request.resource.data.reviewNote.size() >= 3 && request.resource.data.reviewNote.size() <= 500
+        && (request.resource.data.status == 'rejected' || (
+          !exists(/databases/$(database)/documents/collectionCorrections/$(id))
+          && getAfter(/databases/$(database)/documents/collectionCorrections/$(id)).data.correctedWeightKg == resource.data.correctedWeightKg
+          && getAfter(/databases/$(database)/documents/collectionCorrections/$(id)).data.supplierId == resource.data.supplierId
+          && getAfter(/databases/$(database)/documents/collectionCorrections/$(id)).data.correctedBy == request.auth.uid
+        ));
+      allow delete: if false;
+    }
+    match /collectionCorrections/{id} {
+      allow get: if isAdmin() || isStaff() || ownsSupplier(get(/databases/$(database)/documents/teaCollections/$(id)).data.supplierId);
+      allow list: if canReadSupplier(resource.data.supplierId);
       allow create: if isAdmin()
-        && request.resource.data.keys().hasAll([
-          "supplierId", "originalWeightKg", "correctedWeightKg",
-          "reason", "correctedAt", "correctedBy"
-        ])
-        && request.resource.data.keys().hasOnly([
-          "supplierId", "originalWeightKg", "correctedWeightKg",
-          "reason", "correctedAt", "correctedBy"
-        ])
-        && exists(
-          /databases/$(database)/documents/teaCollections/$(collectionId)
-        )
-        && request.resource.data.supplierId ==
-          get(
-            /databases/$(database)/documents/teaCollections/$(collectionId)
-          ).data.supplierId
-        && request.resource.data.originalWeightKg ==
-          get(
-            /databases/$(database)/documents/teaCollections/$(collectionId)
-          ).data.weightKg
-        && request.resource.data.correctedWeightKg is number
-        && request.resource.data.correctedWeightKg > 0
-        && request.resource.data.correctedWeightKg <= 10000
-        && request.resource.data.correctedWeightKg !=
-          request.resource.data.originalWeightKg
-        && request.resource.data.reason is string
-        && request.resource.data.reason.size() >= 3
-        && request.resource.data.reason.size() <= 500
-        && request.resource.data.correctedBy == request.auth.uid
-        && request.resource.data.correctedAt == request.time;
-
+        && request.resource.data.keys().hasAll(['supplierId','originalWeightKg','correctedWeightKg','reason','correctedAt','correctedBy'])
+        && request.resource.data.keys().hasOnly(['supplierId','originalWeightKg','correctedWeightKg','reason','correctedAt','correctedBy'])
+        && validCorrection(request.resource.data,id)
+        && request.resource.data.correctedBy == request.auth.uid && request.resource.data.correctedAt == request.time
+        && get(/databases/$(database)/documents/correctionRequests/$(id)).data.status == 'pending'
+        && getAfter(/databases/$(database)/documents/correctionRequests/$(id)).data.status == 'approved'
+        && getAfter(/databases/$(database)/documents/correctionRequests/$(id)).data.reviewedBy == request.auth.uid
+        && getAfter(/databases/$(database)/documents/correctionRequests/$(id)).data.correctedWeightKg == request.resource.data.correctedWeightKg
+        && getAfter(/databases/$(database)/documents/correctionRequests/$(id)).data.reason == request.resource.data.reason;
       allow update, delete: if false;
     }
-
-    // Block access to all other collections
-    match /{document=**} {
-      allow read, write: if false;
+    match /monthlyRates/{month} {
+      allow read: if isAdmin() || isSupplier();
+      allow create, update: if isAdmin() && validMonth(month)
+        && !existsAfter(/databases/$(database)/documents/paymentMonths/$(month))
+        && request.resource.data.keys().hasAll(['month','rateMinor','currency','updatedBy','updatedAt'])
+        && request.resource.data.keys().hasOnly(['month','rateMinor','currency','updatedBy','updatedAt'])
+        && request.resource.data.month == month && validMoney(request.resource.data.rateMinor)
+        && request.resource.data.currency == 'LKR'
+        && request.resource.data.updatedBy == request.auth.uid && request.resource.data.updatedAt == request.time;
+      allow delete: if false;
     }
+    // First recorded payment locks that month's factory-wide rate.
+    match /paymentMonths/{month} {
+      allow read: if isAdmin() || isSupplier();
+      allow create: if isAdmin() && validMonth(month)
+        && request.resource.data.keys().hasAll(['month','rateMinor','lockedBy','lockedAt'])
+        && request.resource.data.keys().hasOnly(['month','rateMinor','lockedBy','lockedAt'])
+        && request.resource.data.month == month
+        && request.resource.data.rateMinor == get(/databases/$(database)/documents/monthlyRates/$(month)).data.rateMinor
+        && request.resource.data.lockedBy == request.auth.uid && request.resource.data.lockedAt == request.time;
+      allow update, delete: if false;
+    }
+    match /ledgerEntries/{id} {
+      allow read: if isAdmin() || ownsSupplier(resource.data.supplierId);
+      allow create: if isAdmin()
+        && request.resource.data.keys().hasAll(['supplierId','month','type','amountMinor','date','note','createdBy','createdAt'])
+        && request.resource.data.keys().hasOnly(['supplierId','month','type','amountMinor','date','note','createdBy','createdAt'])
+        && request.resource.data.supplierId is string
+        && exists(/databases/$(database)/documents/suppliers/$(request.resource.data.supplierId))
+        && validMonth(request.resource.data.month)
+        && request.resource.data.type in ['advance','deduction','payment'] && validMoney(request.resource.data.amountMinor)
+        && request.resource.data.date is string && request.resource.data.date.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$')
+        && request.resource.data.note is string && request.resource.data.note.size() >= 3 && request.resource.data.note.size() <= 500
+        && request.resource.data.createdBy == request.auth.uid && request.resource.data.createdAt == request.time
+        && (request.resource.data.type != 'payment' || existsAfter(/databases/$(database)/documents/paymentMonths/$(request.resource.data.month)));
+      allow update, delete: if false;
+    }
+    match /{document=**} { allow read, write: if false; }
   }
 }

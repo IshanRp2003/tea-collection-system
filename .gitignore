@@ -33,3 +33,7 @@ node_modules/
 node_modules/
 dist/
 App.backup.txt
+test-results/
+playwright-report/
+
+.firebase/

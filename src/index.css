@@ -1,10 +1,100 @@
+@import "tailwindcss";
+@import "tw-animate-css";
+@custom-variant dark (&:is([data-theme="dark"] *));
 
 :root {
-  font-family: Arial, sans-serif;
+  font-family: "Inter", "Segoe UI", sans-serif;
   font-synthesis: none;
   text-rendering: optimizeLegibility;
+  -webkit-font-smoothing: antialiased;
+  --background: #f6f8f6;
+  --foreground: #20372e;
+  --card: #ffffff;
+  --card-foreground: #20372e;
+  --popover: #ffffff;
+  --popover-foreground: #20372e;
+  --primary: #226546;
+  --primary-foreground: #ffffff;
+  --secondary: #eaf2eb;
+  --secondary-foreground: #27513c;
+  --muted: #f0f3f0;
+  --muted-foreground: #728076;
+  --accent: #eaf2eb;
+  --accent-foreground: #226546;
+  --destructive: #b84040;
+  --border: #e4eae4;
+  --input: #dce5dd;
+  --ring: #4e9970;
+  --radius: 0.75rem;
 }
-
-body {
-  margin: 0;
+[data-theme="dark"] {
+  color-scheme: dark;
+  --background: #101b16;
+  --foreground: #e5eee7;
+  --card: #18271f;
+  --card-foreground: #e5eee7;
+  --popover: #1d3025;
+  --popover-foreground: #e5eee7;
+  --primary: #8bd6a9;
+  --primary-foreground: #123322;
+  --secondary: #263b2e;
+  --secondary-foreground: #c6e4d0;
+  --muted: #203127;
+  --muted-foreground: #9bafa1;
+  --accent: #263b2e;
+  --accent-foreground: #a8e2bf;
+  --destructive: #f18e8e;
+  --border: #2b3b31;
+  --input: #3b5041;
+  --ring: #8bd6a9;
+}
+@theme inline {
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-card: var(--card);
+  --color-card-foreground: var(--card-foreground);
+  --color-popover: var(--popover);
+  --color-popover-foreground: var(--popover-foreground);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-secondary: var(--secondary);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-accent: var(--accent);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-destructive: var(--destructive);
+  --color-border: var(--border);
+  --color-input: var(--input);
+  --color-ring: var(--ring);
+  --radius-sm: calc(var(--radius) - 4px);
+  --radius-md: calc(var(--radius) - 2px);
+  --radius-lg: var(--radius);
+  --radius-xl: calc(var(--radius) + 4px);
+}
+@layer base {
+  * {
+    @apply border-border;
+    box-sizing: border-box;
+  }
+  body {
+    @apply bg-background text-foreground;
+    margin: 0;
+  }
+  button,
+  input,
+  select,
+  textarea {
+    font: inherit;
+  }
+  button {
+    cursor: pointer;
+  }
+  button:disabled {
+    cursor: not-allowed;
+  }
+  ::selection {
+    background: #c4e5ce;
+    color: #153d28;
+  }
 }
