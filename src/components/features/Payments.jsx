@@ -35,11 +35,13 @@ import { TableRow, TableCell } from "@/components/ui/table";
 import { FeatureField, FeatureStatus, FeatureTable, Summary } from "./shared";
 
 export default function Payments({ suppliers, records, corrections, ready }) {
+  const activeSuppliers = suppliers.filter((supplier) => !supplier.archivedAt);
   const [month, setMonth] = useState(currentMonth),
     [supplierFilter, setSupplierFilter] = useState("");
   const rate = useLiveDoc("monthlyRates", month),
     lock = useLiveDoc("paymentMonths", month),
     entries = useLiveList("ledgerEntries", null, month);
+  const activeEntries = entries.rows.filter((entry) => !entry.archivedAt);
   const [rateInput, setRateInput] = useState(""),
     [saving, setSaving] = useState(false),
     [entryOpen, setEntryOpen] = useState(false);
@@ -62,7 +64,7 @@ export default function Payments({ suppliers, records, corrections, ready }) {
         month,
         records,
         corrections,
-        entries: entries.rows,
+        entries: activeEntries,
         rate: rate.data,
       }),
     }));
@@ -97,7 +99,7 @@ export default function Payments({ suppliers, records, corrections, ready }) {
         cleanNote = note.trim();
       if (
         !supplierId ||
-        !suppliers.some((s) => s.id === supplierId) ||
+        !activeSuppliers.some((s) => s.id === supplierId) ||
         !isMonth(month) ||
         !date ||
         cleanNote.length < 3 ||
@@ -191,7 +193,7 @@ export default function Payments({ suppliers, records, corrections, ready }) {
               </select>
             </FeatureField>
             <Button
-              disabled={loading || !!error || !suppliers.length}
+              disabled={loading || !!error || !activeSuppliers.length}
               onClick={() => {
                 setSupplierId(supplierFilter);
                 entryId.current = null;
@@ -338,7 +340,7 @@ export default function Payments({ suppliers, records, corrections, ready }) {
                   "Recorded by",
                 ]}
               >
-                {entries.rows
+                {activeEntries
                   .filter(
                     (e) => !supplierFilter || e.supplierId === supplierFilter,
                   )
@@ -358,7 +360,7 @@ export default function Payments({ suppliers, records, corrections, ready }) {
                     </TableRow>
                   ))}
               </FeatureTable>
-              {!entries.rows.filter(
+              {!activeEntries.filter(
                 (e) => !supplierFilter || e.supplierId === supplierFilter,
               ).length && (
                 <p className="empty-state">
@@ -392,7 +394,7 @@ export default function Payments({ suppliers, records, corrections, ready }) {
                 required
               >
                 <option value="">Choose a supplier</option>
-                {suppliers.map((s) => (
+                {activeSuppliers.map((s) => (
                   <option key={s.id} value={s.id}>
                     {s.id} · {s.name}
                   </option>

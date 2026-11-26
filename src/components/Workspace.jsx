@@ -3,6 +3,7 @@ import { signOut } from "firebase/auth";
 import { auth } from "@/firebase";
 import { toast } from "sonner";
 import {
+  Archive,
   ArrowDownToLine,
   ArrowRight,
   CalendarDays,
@@ -57,7 +58,7 @@ import FadeContent from "@/components/react-bits/FadeContent";
 import CountUp from "@/components/react-bits/CountUp";
 import Payments from "./features/Payments";
 import Approvals from "./features/Approvals";
-import AccountLinks from "./features/AccountLinks";
+import ArchiveManager from "./features/ArchiveManager";
 import { Wallet } from "lucide-react";
 
 const navigation = [
@@ -68,7 +69,7 @@ const navigation = [
   ["Individual Supplier Report", ClipboardList, "Supplier reports"],
   ["Payments", Wallet, "Rates & payments"],
   ["Approvals", ShieldCheck, "Correction requests"],
-  ["Accounts", Users, "Account access"],
+  ["Archive & history", Archive, "Archive & history"],
 ];
 const descriptions = {
   Dashboard: "A little clarity for every collection.",
@@ -79,7 +80,7 @@ const descriptions = {
     "A clear view of every supplier’s contribution.",
   Payments: "Clear rates. Traceable payments. Confident balances.",
   Approvals: "Review changes before they reach the ledger.",
-  Accounts: "Connect the right people to the right workspace.",
+  "Archive & history": "Archive inactive records without losing their audit trail.",
 };
 const number = (value) =>
   Number(value).toLocaleString("en-LK", {
@@ -198,10 +199,7 @@ function Metric({ icon: Icon, label, value, note, loading, accent }) {
 }
 
 export default function Workspace({ model: m }) {
-  const isAdmin = m.role === "admin";
-  const availableNavigation = navigation.filter(
-    ([key]) => isAdmin || !["Suppliers", "Payments", "Accounts"].includes(key),
-  );
+  const availableNavigation = navigation;
   const [mobileOpen, setMobileOpen] = useState(false);
   const [mobile, setMobile] = useState(
     () => window.matchMedia("(max-width: 760px)").matches,
@@ -239,6 +237,7 @@ export default function Workspace({ model: m }) {
     effectiveWeight,
     correctionById,
   } = m;
+  const activeSuppliers = suppliers.filter((supplier) => !supplier.archivedAt);
   const ready = collectionsLoaded && correctionsLoaded && suppliersLoaded;
   const go = (next) => {
     setPage(next);
@@ -254,7 +253,7 @@ export default function Workspace({ model: m }) {
       .toLowerCase()
       .includes(recordSearch.toLowerCase()),
   );
-  const filteredSuppliers = [...suppliers]
+  const filteredSuppliers = [...activeSuppliers]
     .sort((a, b) => a.id.localeCompare(b.id))
     .filter((s) =>
       `${s.id} ${s.name}`
@@ -375,7 +374,7 @@ export default function Workspace({ model: m }) {
                 </Button>
                 {request && (
                   <Button variant="outline" size="sm" onClick={() => go("Approvals")}>
-                    {isAdmin && request.status === "pending" ? "Review correction" : "View requests"}
+                    {request.status === "pending" ? "Review correction" : "View requests"}
                   </Button>
                 )}
                 {blockedReason && (
@@ -450,7 +449,7 @@ export default function Workspace({ model: m }) {
             </span>
             <div>
               <strong>
-                {isAdmin ? "Factory administrator" : "Factory staff"}
+                Factory administrator
               </strong>
               <span title={auth.currentUser?.email}>
                 {auth.currentUser?.email}
@@ -538,7 +537,7 @@ export default function Workspace({ model: m }) {
             </div>
           )}
           <FadeContent key={page} trigger="mount" duration={0.45}>
-            {page === "Payments" && isAdmin && (
+            {page === "Payments" && (
               <Payments
                 suppliers={suppliers}
                 records={teaCollections}
@@ -551,13 +550,12 @@ export default function Workspace({ model: m }) {
                 requests={m.requests.rows}
                 records={teaCollections}
                 suppliers={suppliers}
-                isAdmin={isAdmin}
                 loading={m.requests.loading}
                 error={m.requests.error}
               />
             )}
-            {page === "Accounts" && isAdmin && (
-              <AccountLinks suppliers={suppliers} />
+            {page === "Archive & history" && (
+              <ArchiveManager />
             )}
             {page === "Dashboard" && (
               <>
@@ -628,7 +626,7 @@ export default function Workspace({ model: m }) {
                     label="Registered suppliers"
                     loading={!suppliersLoaded}
                     value={
-                      <AnimatedNumber value={suppliers.length} decimals={0} />
+                      <AnimatedNumber value={activeSuppliers.length} decimals={0} />
                     }
                     note="Your growing supplier network"
                   />
@@ -703,14 +701,14 @@ export default function Workspace({ model: m }) {
                         <ChevronRight />
                       </button>
                       <button
-                        onClick={() => go(isAdmin ? "Suppliers" : "Approvals")}
+                        onClick={() => go("Suppliers")}
                       >
                         <span className="quick-icon">
                           <Users />
                         </span>
                         <span>
                           <strong>
-                            {isAdmin ? "Manage suppliers" : "Track requests"}
+                            Manage suppliers
                           </strong>
                           <small>Keep your network up to date</small>
                         </span>
@@ -775,7 +773,7 @@ export default function Workspace({ model: m }) {
                   <div>
                     <CardTitle>
                       Supplier directory{" "}
-                      <Badge variant="secondary">{suppliers.length}</Badge>
+                      <Badge variant="secondary">{activeSuppliers.length}</Badge>
                     </CardTitle>
                     <CardDescription>
                       The people behind every harvest.
@@ -934,7 +932,7 @@ export default function Workspace({ model: m }) {
                             disabled={
                               saving ||
                               !ready ||
-                              !suppliers.length ||
+                              !activeSuppliers.length ||
                               !!dataError
                             }
                           >
@@ -1205,7 +1203,7 @@ export default function Workspace({ model: m }) {
                               <TableRow key={s.id}>
                                 <TableCell>{s.id}</TableCell>
                                 <TableCell className="table-name">
-                                  {s.name}
+                                  {s.name}{s.archivedAt && <Badge variant="outline">Archived</Badge>}
                                 </TableCell>
                                 <TableCell>{s.deliveries}</TableCell>
                                 <TableCell className="numeric">

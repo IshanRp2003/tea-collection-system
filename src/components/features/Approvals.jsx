@@ -28,7 +28,6 @@ export default function Approvals({
   requests,
   records,
   suppliers,
-  isAdmin,
   loading,
   error,
 }) {
@@ -68,9 +67,7 @@ export default function Approvals({
               </Badge>
             </CardTitle>
             <CardDescription>
-              {isAdmin
-                ? "Review the proposed change before it affects collection and payment totals."
-                : "Track submitted requests. Only approved corrections change totals."}{" "}
+              Review the proposed change before it affects collection and payment totals.{" "}
               Requests and review decisions remain in the history.
             </CardDescription>
           </div>
@@ -128,7 +125,7 @@ export default function Approvals({
                       <Badge variant="outline">{r.status}</Badge>
                     </TableCell>
                     <TableCell>
-                      {r.status === "pending" && isAdmin ? (
+                      {r.status === "pending" ? (
                         <div className="export-actions">
                           <Button
                             size="sm"

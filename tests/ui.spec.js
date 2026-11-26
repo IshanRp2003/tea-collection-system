@@ -24,6 +24,7 @@ async function workspace(
             };
       window.__failure = failure;
       window.__requestsFailure = requestsFailure;
+      window.__snapshotCount = 0;
       window.__data = empty
         ? { suppliers: [], teaCollections: [], collectionCorrections: [] }
         : {
@@ -68,6 +69,7 @@ async function workspace(
         ledgerEntries: [],
         paymentMonths: [],
         correctionRequests: [],
+        archiveEvents: [],
         ...window.__data,
       };
       if (role === "supplier" || role === "staff")
@@ -107,7 +109,8 @@ async function workspace(
       body: `
     const listeners = [];
     export const collection = (db,name)=>({name});
-    export const doc = (db,name,id)=>({name,id,isDoc:true});
+    let autoId=0;
+    export const doc = (...args)=>args.length===1?({name:args[0].name,id:'audit-'+(++autoId),isDoc:true}):({name:args[1],id:args[2],isDoc:true});
     export const query = (ref,...filters)=>({...ref,filters});
     export const where = (field,op,value)=>({field,op,value});
     export const serverTimestamp = ()=>({seconds:Date.now()/1000});
@@ -115,10 +118,11 @@ async function workspace(
     const snapshot = ref => ref.isDoc ? docSnapshot(ref) : ({docs:(window.__data[ref.name]||[]).filter(item=>(ref.filters||[]).every(f=>item[f.field]===f.value)).map(item=>({id:item.id,data:()=>item}))});
     function notify() { listeners.forEach(({ref,cb})=>cb(snapshot(ref))); }
     function write(ref,data,merge=false) { const rows=window.__data[ref.name] ||= [];const existing=rows.find(item=>item.id===ref.id);if(existing)Object.assign(existing,merge?{...existing,...data}:data);else rows.push({...data,id:ref.id}); }
-    export function onSnapshot(ref,cb,error) { if(window.__requestsFailure && ref.name==='correctionRequests'){queueMicrotask(()=>error({code:'permission-denied'}));return ()=>{};} if(window.__failure && ref.name!=='users'){queueMicrotask(()=>error({code:'unavailable'}));return ()=>{};} const listener={ref,cb}; listeners.push(listener);queueMicrotask(()=>cb(snapshot(ref)));return ()=>{const i=listeners.indexOf(listener);if(i>=0)listeners.splice(i,1);}; }
+    export function onSnapshot(ref,cb,error) { window.__snapshotCount++; if(window.__requestsFailure && ref.name==='correctionRequests'){queueMicrotask(()=>error({code:'permission-denied'}));return ()=>{};} if(window.__failure && ref.name!=='users'){queueMicrotask(()=>error({code:'unavailable'}));return ()=>{};} const listener={ref,cb}; listeners.push(listener);queueMicrotask(()=>cb(snapshot(ref)));return ()=>{const i=listeners.indexOf(listener);if(i>=0)listeners.splice(i,1);}; }
     export async function setDoc(ref,data) {write(ref,data);notify();}
     export async function updateDoc(ref,data) {write(ref,data,true);notify();}
     export async function addDoc(ref,data) {write({...ref,id:'new-delivery'},data);notify();}
+    export function writeBatch() {const writes=[];return {set(ref,data){writes.push(()=>write(ref,data));return this;},update(ref,data){writes.push(()=>write(ref,data,true));return this;},async commit(){writes.forEach(run=>run());notify();}};}
     export async function runTransaction(db,callback) {const writes=[];const result=await callback({get:async ref=>docSnapshot(ref),set:(ref,data)=>writes.push(()=>write(ref,data)),update:(ref,data)=>writes.push(()=>write(ref,data,true))});writes.forEach(fn=>fn());notify();return result;}
   `,
     }),
@@ -342,20 +346,16 @@ test("mobile sign-in is readable without horizontal scrolling", async ({
   });
 });
 
-test("member account does not subscribe to admin data", async ({ page }) => {
+test("authenticated non-admin account is rejected before business data loads", async ({ page }) => {
   await workspace(page, { role: "member", failure: true });
   await expect(
-    page.getByRole("heading", { name: "Welcome, Nimal." }),
+    page.getByRole("heading", { name: "Access restricted" }),
   ).toBeVisible();
   await expect(
-    page.getByText("Workspace access", { exact: true }),
+    page.getByText("This account is not authorized to use TeaCollect."),
   ).toBeVisible();
   await expect(page.getByRole("navigation")).toHaveCount(0);
-  await expect(page.getByRole("alert")).toHaveCount(0);
-  await page.screenshot({
-    path: "test-results/member-desktop.png",
-    fullPage: true,
-  });
+  expect(await page.evaluate(() => window.__snapshotCount)).toBe(0);
 });
 
 test("empty records have clear states and collection entry is disabled without suppliers", async ({
@@ -415,49 +415,12 @@ test("mobile navigation, dialogs and forms stay within the viewport", async ({
   });
 });
 
-test("supplier sees only linked deliveries, downloads statements, and requests a correction without changing totals", async ({
+test("supplier account cannot enter the business workspace", async ({
   page,
 }) => {
   await workspace(page, { role: "supplier" });
-  await expect(
-    page.getByRole("heading", { name: "Welcome, Kamal Perera." }),
-  ).toBeVisible();
-  await expect(page.locator(".finance-metrics")).toContainText("100.000 kg");
-  await expect(page.getByText("Nimali Silva", { exact: true })).toHaveCount(0);
-  const download = page.waitForEvent("download");
-  await page.getByRole("button", { name: "Download statement PDF" }).click();
-  expect((await download).suggestedFilename()).toMatch(
-    /TeaCollect_Statement_T001_.*\.pdf/,
-  );
-  await page
-    .getByRole("navigation")
-    .getByRole("button", { name: "Deliveries", exact: true })
-    .click();
-  await page
-    .getByRole("button", { name: "Request correction", exact: true })
-    .click();
-  await page.getByLabel("Requested weight (kg)").fill("120");
-  await page
-    .getByLabel("Reason for correction")
-    .fill("Please verify the scale reading");
-  await page
-    .getByRole("button", { name: "Submit request", exact: true })
-    .click();
-  await expect(page.getByRole("dialog")).not.toBeVisible();
-  await expect(page.locator("table")).toContainText("100.000");
-  await expect(
-    page.getByRole("button", { name: "Request correction", exact: true }),
-  ).toBeDisabled();
-  await page
-    .getByRole("navigation")
-    .getByRole("button", { name: /^Requests/ })
-    .click();
-  await expect(page.locator("table")).toContainText(
-    "Please verify the scale reading",
-  );
-  await expect(
-    page.getByRole("button", { name: "Approve", exact: true }),
-  ).toHaveCount(0);
+  await expect(page.getByRole("heading", { name: "Access restricted" })).toBeVisible();
+  expect(await page.evaluate(() => window.__snapshotCount)).toBe(0);
   await page.screenshot({
     path: "test-results/supplier-workspace.png",
     fullPage: true,
@@ -518,42 +481,12 @@ test("admin records rates, advances, deductions, and payments with correct balan
   });
 });
 
-test("staff can submit requests but has no approval or finance controls", async ({
+test("staff account cannot enter the business workspace", async ({
   page,
 }) => {
   await workspace(page, { role: "staff" });
-  const nav = page.getByRole("navigation");
-  await expect(
-    nav.getByRole("button", { name: "Rates & payments", exact: true }),
-  ).toHaveCount(0);
-  await expect(
-    nav.getByRole("button", { name: "Account access", exact: true }),
-  ).toHaveCount(0);
-  await page
-    .getByRole("button", { name: "New collection", exact: true })
-    .click();
-  await page
-    .getByRole("row")
-    .filter({ hasText: "Nimali Silva" })
-    .getByRole("button", { name: "Request correction", exact: true })
-    .click();
-  await page.getByLabel("Corrected weight (kg)").fill("55");
-  await page
-    .getByLabel("Reason for correction")
-    .fill("Scale check requested by staff");
-  await page
-    .getByRole("button", { name: "Submit correction request", exact: true })
-    .click();
-  await expect(page.getByRole("dialog")).not.toBeVisible();
-  await nav
-    .getByRole("button", { name: "Correction requests", exact: true })
-    .click();
-  await expect(page.locator("table")).toContainText(
-    "Scale check requested by staff",
-  );
-  await expect(
-    page.getByRole("button", { name: "Approve", exact: true }),
-  ).toHaveCount(0);
+  await expect(page.getByRole("heading", { name: "Access restricted" })).toBeVisible();
+  expect(await page.evaluate(() => window.__snapshotCount)).toBe(0);
 });
 
 test("admin rejection keeps weights unchanged and saves the review explanation", async ({
@@ -595,50 +528,34 @@ test("admin rejection keeps weights unchanged and saves the review explanation",
   ).toBe(false);
 });
 
-test("admin can link an existing sign-in account to a supplier", async ({
+test("admin archives and restores a record with an audit reason", async ({
   page,
 }) => {
   await workspace(page);
   await page
     .getByRole("navigation")
-    .getByRole("button", { name: "Account access", exact: true })
+    .getByRole("button", { name: "Archive & history", exact: true })
     .click();
-  await page.getByLabel("Existing Firebase account UID").fill("member-001");
-  await page.getByLabel("Linked supplier").selectOption("T002");
-  await page
-    .getByRole("button", { name: "Save account access", exact: true })
-    .click();
-  await expect(page.locator("table")).toContainText("member-001");
-  expect(
-    await page.evaluate(
-      () => window.__data.users.find((u) => u.id === "member-001").supplierId,
-    ),
-  ).toBe("T002");
+  await page.getByRole("button", { name: "Archive", exact: true }).first().click();
+  await page.getByLabel("Reason (3–500 characters)").fill("Supplier record closed");
+  await page.getByRole("button", { name: "Confirm archive" }).click();
+  await expect(page.getByRole("table").last()).toContainText("Supplier record closed");
+  expect(await page.evaluate(() => window.__data.archiveEvents[0].action)).toBe("archive");
+  await page.getByRole("table").first().getByRole("button", { name: "Restore", exact: true }).click();
+  await page.getByLabel("Reason (3–500 characters)").fill("Record restored after review");
+  await page.getByRole("button", { name: "Confirm restore" }).click();
+  expect(await page.evaluate(() => window.__data.archiveEvents.length)).toBe(2);
 });
 
-test("supplier mobile dashboard and correction dialog fit the viewport", async ({
+test("non-admin mobile access screen fits the viewport", async ({
   page,
 }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await workspace(page, { role: "supplier" });
-  await expect(page.locator(".finance-metrics")).toContainText("100.000 kg");
+  await expect(page.getByRole("heading", { name: "Access restricted" })).toBeVisible();
   expect(
     await page.evaluate(() => document.documentElement.scrollWidth),
   ).toBeLessThanOrEqual(390);
-  await page
-    .getByRole("navigation")
-    .getByRole("button", { name: "Deliveries", exact: true })
-    .click();
-  await page
-    .getByRole("button", { name: "Request correction", exact: true })
-    .click();
-  const bounds = await page.getByRole("dialog").boundingBox();
-  expect(bounds.x).toBeGreaterThanOrEqual(0);
-  expect(bounds.x + bounds.width).toBeLessThanOrEqual(390);
-  await page.screenshot({
-    path: "test-results/supplier-mobile.png",
-    fullPage: true,
-  });
 });
 
 test("admin mobile payment ledger scrolls inside its table and retains usable controls", async ({

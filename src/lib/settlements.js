@@ -26,7 +26,7 @@ export function settlement({
 }) {
   const correctionMap = new Map(corrections.map((c) => [c.id, c]));
   const deliveries = records.filter(
-    (r) => r.supplierId === supplierId && r.date?.startsWith(`${month}-`),
+    (r) => !r.archivedAt && r.supplierId === supplierId && r.date?.startsWith(`${month}-`),
   );
   // Aggregate grams before multiplying integer minor currency units. Round once,
   // half up, at the monthly gross; never round individual delivery earnings.
@@ -42,7 +42,7 @@ export function settlement({
     ? Number((BigInt(grams) * BigInt(rate.rateMinor) + 500n) / 1000n)
     : null;
   const ledger = entries.filter(
-    (e) => e.supplierId === supplierId && e.month === month,
+    (e) => !e.archivedAt && e.supplierId === supplierId && e.month === month,
   );
   const total = (type) =>
     ledger

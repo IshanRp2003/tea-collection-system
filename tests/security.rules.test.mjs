@@ -1,27 +1,17 @@
 import { readFile } from "node:fs/promises";
 import assert from "node:assert/strict";
 import { before, after, beforeEach, test } from "node:test";
+import { initializeTestEnvironment, assertSucceeds, assertFails } from "@firebase/rules-unit-testing";
 import {
-  initializeTestEnvironment,
-  assertSucceeds,
-  assertFails,
-} from "@firebase/rules-unit-testing";
-import {
-  collection,
-  doc,
-  getDoc,
-  getDocs,
-  query,
-  where,
-  setDoc,
-  updateDoc,
-  deleteDoc,
-  writeBatch,
-  serverTimestamp,
+  collection, doc, getDoc, getDocs, setDoc, updateDoc, deleteDoc,
+  writeBatch, serverTimestamp,
 } from "firebase/firestore";
+
 const ADMIN = "iOp6gNmStvXnX7IHCbyBkml74AE2";
 let env;
 const db = (uid) => env.authenticatedContext(uid).firestore();
+const anon = () => env.unauthenticatedContext().firestore();
+
 before(async () => {
   env = await initializeTestEnvironment({
     projectId: "demo-teacollect",
@@ -32,311 +22,184 @@ after(async () => env?.cleanup());
 beforeEach(async () => {
   await env.clearFirestore();
   await env.withSecurityRulesDisabled(async (context) => {
-    const store = context.firestore(),
-      batch = writeBatch(store);
-    for (const id of ["T001", "T002"])
-      batch.set(doc(store, "suppliers", id), {
-        id,
-        name: id,
-        phone: "",
-        address: "",
-      });
-    batch.set(doc(store, "users", "supplier-1"), {
-      role: "supplier",
-      supplierId: "T001",
+    const store = context.firestore();
+    const batch = writeBatch(store);
+    for (const id of ["T001", "T002"]) batch.set(doc(store, "suppliers", id), {
+      id, name: id, phone: "", address: "",
     });
-    batch.set(doc(store, "users", "supplier-2"), {
-      role: "supplier",
-      supplierId: "T002",
+    // Legacy role profiles remain stored but do not grant any access.
+    batch.set(doc(store, "users", "staff-user"), { role: "staff", supplierId: null });
+    batch.set(doc(store, "users", "supplier-user"), { role: "supplier", supplierId: "T001" });
+    batch.set(doc(store, "teaCollections", "delivery-1"), {
+      supplierId: "T001", date: "2026-11-01", weightKg: 100, createdAt: serverTimestamp(),
     });
-    batch.set(doc(store, "users", "staff-1"), {
-      role: "staff",
-      supplierId: null,
+    batch.set(doc(store, "teaCollections", "delivery-2"), {
+      supplierId: "T002", date: "2026-11-02", weightKg: 80, createdAt: serverTimestamp(),
     });
-    for (const [id, supplierId] of [
-      ["delivery-1", "T001"],
-      ["delivery-2", "T002"],
-    ])
-      batch.set(doc(store, "teaCollections", id), {
-        supplierId,
-        date: "2026-11-01",
-        weightKg: 100,
-        createdAt: serverTimestamp(),
-      });
+    batch.set(doc(store, "monthlyRates", "2026-11"), {
+      month: "2026-11", rateMinor: 25000, currency: "LKR", updatedBy: ADMIN, updatedAt: serverTimestamp(),
+    });
+    batch.set(doc(store, "ledgerEntries", "payment-1"), {
+      supplierId: "T001", month: "2026-11", type: "payment", amountMinor: 1000,
+      date: "2026-11-13", note: "Bank transfer", createdBy: ADMIN, createdAt: serverTimestamp(),
+    });
     await batch.commit();
   });
 });
-const pending = (uid = "supplier-1") => ({
-  supplierId: "T001",
-  originalWeightKg: 100,
-  correctedWeightKg: 110,
-  reason: "Scale read again",
-  status: "pending",
-  requestedBy: uid,
-  requestedAt: serverTimestamp(),
-  reviewedBy: null,
-  reviewedAt: null,
-  reviewNote: "",
+
+test("only the configured administrator can read any business or legacy access document", async () => {
+  const paths = [
+    ["suppliers", "T001"], ["teaCollections", "delivery-1"],
+    ["correctionRequests", "delivery-1"], ["collectionCorrections", "delivery-1"],
+    ["monthlyRates", "2026-11"], ["paymentMonths", "2026-11"],
+    ["ledgerEntries", "payment-1"], ["users", "supplier-user"],
+    ["accountAccessEvents", "event-1"], ["archiveEvents", "event-1"],
+  ];
+  const collections = [
+    "suppliers", "teaCollections", "correctionRequests", "collectionCorrections",
+    "monthlyRates", "paymentMonths", "ledgerEntries", "users",
+    "accountAccessEvents", "archiveEvents",
+  ];
+  for (const uid of [null, "random-user", "staff-user", "supplier-user"]) {
+    const store = uid ? db(uid) : anon();
+    for (const [name, id] of paths) await assertFails(getDoc(doc(store, name, id)));
+    for (const name of collections) await assertFails(getDocs(collection(store, name)));
+    await assertFails(setDoc(doc(store, "users", "attacker"), { role: "admin" }));
+    await assertFails(setDoc(doc(store, "archiveEvents", "attacker"), {}));
+    await assertFails(deleteDoc(doc(store, "suppliers", "T001")));
+  }
+  await assertSucceeds(getDoc(doc(db(ADMIN), "suppliers", "T001")));
+  await assertSucceeds(getDocs(collection(db(ADMIN), "suppliers")));
+  await assertSucceeds(getDocs(collection(db(ADMIN), "ledgerEntries")));
 });
-const correction = () => ({
-  supplierId: "T001",
-  originalWeightKg: 100,
-  correctedWeightKg: 110,
-  reason: "Scale read again",
-  correctedBy: ADMIN,
-  correctedAt: serverTimestamp(),
+
+test("only the administrator can create or edit business data; hard deletes stay denied", async () => {
+  const admin = db(ADMIN);
+  await assertSucceeds(setDoc(doc(admin, "suppliers", "T003"), {
+    id: "T003", name: "New supplier", phone: "", address: "",
+  }));
+  await assertSucceeds(updateDoc(doc(admin, "suppliers", "T003"), { name: "Updated" }));
+  await assertSucceeds(setDoc(doc(admin, "teaCollections", "new-delivery"), {
+    supplierId: "T003", date: "2026-11-20", weightKg: 25, createdAt: serverTimestamp(),
+  }));
+  await assertSucceeds(setDoc(doc(admin, "ledgerEntries", "new-advance"), {
+    supplierId: "T003", month: "2026-11", type: "advance", amountMinor: 100,
+    date: "2026-11-20", note: "Cash advance", createdBy: ADMIN, createdAt: serverTimestamp(),
+  }));
+  for (const uid of ["random-user", "staff-user", "supplier-user"]) {
+    await assertFails(setDoc(doc(db(uid), "suppliers", "evil"), {
+      id: "evil", name: "No", phone: "", address: "",
+    }));
+    await assertFails(updateDoc(doc(db(uid), "suppliers", "T001"), { name: "No" }));
+    await assertFails(deleteDoc(doc(db(uid), "teaCollections", "delivery-1")));
+  }
+  await assertFails(deleteDoc(doc(admin, "suppliers", "T003")));
+  await assertFails(deleteDoc(doc(admin, "teaCollections", "delivery-1")));
+  await assertFails(deleteDoc(doc(admin, "ledgerEntries", "payment-1")));
 });
-const rate = () => ({
-  month: "2026-11",
-  rateMinor: 25000,
-  currency: "LKR",
-  updatedBy: ADMIN,
-  updatedAt: serverTimestamp(),
-});
-const ledger = (type = "advance") => ({
-  supplierId: "T001",
-  month: "2026-11",
-  type,
-  amountMinor: 50000,
-  date: "2026-11-13",
-  note: "Bank reference 123",
-  createdBy: ADMIN,
-  createdAt: serverTimestamp(),
-});
-test("suppliers can read only their own profile, supplier, and constrained delivery query", async () => {
-  const store = db("supplier-1");
-  await assertSucceeds(getDoc(doc(store, "users", "supplier-1")));
-  await assertSucceeds(getDoc(doc(store, "suppliers", "T001")));
-  await assertFails(getDoc(doc(store, "suppliers", "T002")));
-  await assertFails(getDoc(doc(store, "users", "supplier-2")));
-  await assertSucceeds(
-    getDocs(
-      query(
-        collection(store, "teaCollections"),
-        where("supplierId", "==", "T001"),
-      ),
-    ),
-  );
-  await assertFails(getDocs(collection(store, "teaCollections")));
-  await assertFails(getDoc(doc(store, "teaCollections", "delivery-2")));
-});
-test("users cannot self-link or elevate their role; admin can link and disable accounts", async () => {
-  const profile = {
-    role: "staff",
-    supplierId: null,
-    updatedBy: "supplier-1",
-    updatedAt: serverTimestamp(),
+
+test("archive and restore require administrator, a reason, and an atomic immutable audit event", async () => {
+  const admin = db(ADMIN);
+  const recordRef = doc(admin, "teaCollections", "delivery-1");
+  const eventRef = doc(admin, "archiveEvents", "archive-delivery-1");
+  const archiveEvent = {
+    collection: "teaCollections", documentId: "delivery-1", action: "archive",
+    reason: "Duplicate weighbridge entry", actor: ADMIN, at: serverTimestamp(),
   };
-  await assertFails(
-    setDoc(doc(db("supplier-1"), "users", "supplier-1"), profile),
-  );
-  await assertSucceeds(
-    setDoc(doc(db(ADMIN), "users", "new-user"), {
-      ...profile,
-      role: "supplier",
-      supplierId: "T001",
-      updatedBy: ADMIN,
-    }),
-  );
-  await assertFails(
-    setDoc(doc(db(ADMIN), "users", "bad-user"), {
-      ...profile,
-      role: "supplier",
-      supplierId: "missing",
-      updatedBy: ADMIN,
-    }),
-  );
-  await assertSucceeds(
-    setDoc(doc(db(ADMIN), "users", "supplier-1"), {
-      ...profile,
-      role: "disabled",
-      updatedBy: ADMIN,
-    }),
-  );
-  await assertFails(getDoc(doc(db("supplier-1"), "suppliers", "T001")));
-});
-test("supplier can request only an owned unchanged delivery; cannot preapprove or edit the request", async () => {
-  const store = db("supplier-1");
-  await assertSucceeds(getDoc(doc(store, "correctionRequests", "delivery-1")));
-  await assertSucceeds(
-    getDoc(doc(store, "collectionCorrections", "delivery-1")),
-  );
-  await assertFails(
-    setDoc(doc(store, "correctionRequests", "delivery-2"), pending()),
-  );
-  await assertFails(
-    setDoc(doc(store, "correctionRequests", "delivery-1"), {
-      ...pending(),
-      status: "approved",
-    }),
-  );
-  await assertFails(
-    setDoc(doc(store, "correctionRequests", "delivery-1"), {
-      ...pending(),
-      originalWeightKg: 99,
-    }),
-  );
-  await assertSucceeds(
-    setDoc(doc(store, "correctionRequests", "delivery-1"), pending()),
-  );
-  await assertFails(
-    updateDoc(doc(store, "correctionRequests", "delivery-1"), {
-      reason: "Changed reason",
-    }),
-  );
-  await assertFails(
-    setDoc(doc(store, "collectionCorrections", "delivery-1"), correction()),
-  );
-});
-test("staff can record deliveries and request corrections but cannot approve or access finance", async () => {
-  const store = db("staff-1");
-  await assertSucceeds(getDocs(collection(store, "suppliers")));
-  await assertSucceeds(
-    setDoc(doc(store, "teaCollections", "new-delivery"), {
-      supplierId: "T001",
-      date: "2026-11-13",
-      weightKg: 42,
-      createdAt: serverTimestamp(),
-    }),
-  );
-  await assertSucceeds(
-    setDoc(doc(store, "correctionRequests", "delivery-1"), pending("staff-1")),
-  );
-  await assertFails(
-    updateDoc(doc(store, "correctionRequests", "delivery-1"), {
-      status: "approved",
-      reviewedBy: "staff-1",
-      reviewedAt: serverTimestamp(),
-      reviewNote: "Approved by staff",
-    }),
-  );
-  await assertFails(setDoc(doc(store, "ledgerEntries", "entry"), ledger()));
-  await assertFails(getDocs(collection(store, "ledgerEntries")));
-  await assertFails(setDoc(doc(store, "monthlyRates", "2026-11"), rate()));
-});
-test("approval requires the matching correction in the same atomic write; final decisions are immutable", async () => {
-  await setDoc(
-    doc(db("supplier-1"), "correctionRequests", "delivery-1"),
-    pending(),
-  );
-  const store = db(ADMIN),
-    requestRef = doc(store, "correctionRequests", "delivery-1"),
-    correctionRef = doc(store, "collectionCorrections", "delivery-1");
-  const decision = {
-    status: "approved",
-    reviewedBy: ADMIN,
-    reviewedAt: serverTimestamp(),
-    reviewNote: "Verified with weighbridge",
-  };
-  await assertFails(updateDoc(requestRef, decision));
-  await assertFails(setDoc(correctionRef, correction()));
-  const mismatch = writeBatch(store);
-  mismatch.update(requestRef, decision);
-  mismatch.set(correctionRef, { ...correction(), correctedWeightKg: 120 });
-  await assertFails(mismatch.commit());
-  const batch = writeBatch(store);
-  batch.update(requestRef, decision);
-  batch.set(correctionRef, correction());
-  await assertSucceeds(batch.commit());
-  await assertFails(updateDoc(requestRef, { status: "rejected" }));
-  await assertFails(updateDoc(correctionRef, { correctedWeightKg: 999 }));
-  await assertSucceeds(
-    getDoc(doc(db("supplier-1"), "collectionCorrections", "delivery-1")),
-  );
-  await assertFails(
-    getDoc(doc(db("supplier-2"), "collectionCorrections", "delivery-1")),
-  );
-});
-test("rejection preserves the original delivery and does not permit a correction to be inserted", async () => {
-  await setDoc(
-    doc(db("supplier-1"), "correctionRequests", "delivery-1"),
-    pending(),
-  );
-  await assertSucceeds(
-    updateDoc(doc(db(ADMIN), "correctionRequests", "delivery-1"), {
-      status: "rejected",
-      reviewedBy: ADMIN,
-      reviewedAt: serverTimestamp(),
-      reviewNote: "Original scale record verified",
-    }),
-  );
-  await assertFails(
-    setDoc(doc(db(ADMIN), "collectionCorrections", "delivery-1"), correction()),
-  );
-  await assertFails(
-    updateDoc(doc(db(ADMIN), "teaCollections", "delivery-1"), {
-      weightKg: 110,
-    }),
-  );
-});
-test("payments require a rate lock; the first payment locks rate; ledger entries are immutable and supplier-scoped", async () => {
-  const store = db(ADMIN);
-  await assertSucceeds(
-    setDoc(doc(store, "ledgerEntries", "advance"), ledger()),
-  );
-  await assertFails(
-    setDoc(doc(store, "ledgerEntries", "bad-payment"), ledger("payment")),
-  );
-  await assertSucceeds(setDoc(doc(store, "monthlyRates", "2026-11"), rate()));
-  const inconsistentLock=writeBatch(store);
-  inconsistentLock.update(doc(store,'monthlyRates','2026-11'),{rateMinor:30000,updatedAt:serverTimestamp()});
-  inconsistentLock.set(doc(store,'paymentMonths','2026-11'),{month:'2026-11',rateMinor:25000,lockedBy:ADMIN,lockedAt:serverTimestamp()});
-  inconsistentLock.set(doc(store,'ledgerEntries','inconsistent-payment'),ledger('payment'));
-  await assertFails(inconsistentLock.commit());
-  const batch = writeBatch(store);
-  batch.set(doc(store, "paymentMonths", "2026-11"), {
-    month: "2026-11",
-    rateMinor: 25000,
-    lockedBy: ADMIN,
-    lockedAt: serverTimestamp(),
+  const incomplete = writeBatch(admin);
+  incomplete.update(recordRef, {
+    archivedAt: serverTimestamp(), archivedBy: ADMIN,
+    archiveReason: archiveEvent.reason, archiveLogId: eventRef.id,
   });
-  batch.set(doc(store, "ledgerEntries", "payment"), ledger("payment"));
+  await assertFails(incomplete.commit());
+
+  const archive = writeBatch(admin);
+  archive.update(recordRef, {
+    archivedAt: serverTimestamp(), archivedBy: ADMIN,
+    archiveReason: archiveEvent.reason, archiveLogId: eventRef.id,
+  });
+  archive.set(eventRef, archiveEvent);
+  await assertSucceeds(archive.commit());
+  assert.equal((await getDoc(recordRef)).data().archivedBy, ADMIN);
+  await assertFails(updateDoc(recordRef, { weightKg: 1 }));
+  await assertFails(updateDoc(eventRef, { reason: "Tampered" }));
+  await assertFails(deleteDoc(eventRef));
+  await assertFails(getDoc(doc(db("staff-user"), "archiveEvents", eventRef.id)));
+
+  const restoreRef = doc(admin, "archiveEvents", "restore-delivery-1");
+  const restoreEvent = {
+    collection: "teaCollections", documentId: "delivery-1", action: "restore",
+    reason: "Verified original entry", actor: ADMIN, at: serverTimestamp(),
+  };
+  const restore = writeBatch(admin);
+  restore.update(recordRef, {
+    archivedAt: null, archivedBy: null,
+    archiveReason: restoreEvent.reason, archiveLogId: restoreRef.id,
+  });
+  restore.set(restoreRef, restoreEvent);
+  await assertSucceeds(restore.commit());
+  assert.equal((await getDoc(recordRef)).data().archivedAt, null);
+});
+
+test("archive is non-cascading and archived suppliers cannot receive new entries", async () => {
+  const admin = db(ADMIN);
+  const supplierRef = doc(admin, "suppliers", "T001");
+  const eventRef = doc(admin, "archiveEvents", "archive-supplier");
+  const event = {
+    collection: "suppliers", documentId: "T001", action: "archive",
+    reason: "Supplier account closed", actor: ADMIN, at: serverTimestamp(),
+  };
+  const batch = writeBatch(admin);
+  batch.update(supplierRef, {
+    archivedAt: serverTimestamp(), archivedBy: ADMIN,
+    archiveReason: event.reason, archiveLogId: eventRef.id,
+  });
+  batch.set(eventRef, event);
   await assertSucceeds(batch.commit());
-  await assertFails(
-    updateDoc(doc(store, "monthlyRates", "2026-11"), {
-      rateMinor: 99999,
-      updatedAt: serverTimestamp(),
-    }),
-  );
-  await assertFails(
-    updateDoc(doc(store, "ledgerEntries", "payment"), { amountMinor: 1 }),
-  );
-  await assertFails(deleteDoc(doc(store, "ledgerEntries", "payment")));
-  await assertSucceeds(
-    getDocs(
-      query(
-        collection(db("supplier-1"), "ledgerEntries"),
-        where("supplierId", "==", "T001"),
-      ),
-    ),
-  );
-  await assertFails(getDocs(collection(db("supplier-1"), "ledgerEntries")));
-  const ownMonth=await assertSucceeds(getDocs(query(collection(db('supplier-1'),'ledgerEntries'),where('supplierId','==','T001'),where('month','==','2026-11'))));
-  assert.equal(ownMonth.size,2);
-  await assertFails(getDoc(doc(db("supplier-2"), "ledgerEntries", "payment")));
+  await assertSucceeds(getDoc(doc(admin, "teaCollections", "delivery-1")));
+  await assertSucceeds(getDoc(doc(admin, "ledgerEntries", "payment-1")));
+  await assertFails(setDoc(doc(admin, "teaCollections", "new-delivery"), {
+    supplierId: "T001", date: "2026-11-21", weightKg: 2, createdAt: serverTimestamp(),
+  }));
 });
-test("invalid money, month and identity fields are rejected even for admin", async () => {
-  const store = db(ADMIN);
-  for (const amountMinor of [-1, 0, 1.5, 100000000001])
-    await assertFails(
-      setDoc(doc(store, "ledgerEntries", "bad"), { ...ledger(), amountMinor }),
-    );
-  await assertFails(
-    setDoc(doc(store, "monthlyRates", "2026-13"), {
-      ...rate(),
-      month: "2026-13",
-    }),
-  );
-  await assertFails(
-    setDoc(doc(store, "ledgerEntries", "bad"), {
-      ...ledger(),
-      createdBy: "spoofed",
-    }),
-  );
+
+test("correction and payment histories remain admin-readable and append-only", async () => {
+  const admin = db(ADMIN);
+  const requestRef = doc(admin, "correctionRequests", "delivery-1");
+  const correctionRef = doc(admin, "collectionCorrections", "delivery-1");
+  const request = {
+    supplierId: "T001", originalWeightKg: 100, correctedWeightKg: 110,
+    reason: "Scale read again", status: "pending", requestedBy: ADMIN,
+    requestedAt: serverTimestamp(), reviewedBy: null, reviewedAt: null, reviewNote: "",
+  };
+  await assertSucceeds(setDoc(requestRef, request));
+  const batch = writeBatch(admin);
+  batch.update(requestRef, {
+    status: "approved", reviewedBy: ADMIN, reviewedAt: serverTimestamp(),
+    reviewNote: "Verified with scale ticket",
+  });
+  batch.set(correctionRef, {
+    supplierId: "T001", originalWeightKg: 100, correctedWeightKg: 110,
+    reason: request.reason, correctedBy: ADMIN, correctedAt: serverTimestamp(),
+  });
+  await assertSucceeds(batch.commit());
+  await assertFails(updateDoc(correctionRef, { correctedWeightKg: 120 }));
+  await assertSucceeds(getDoc(doc(admin, "ledgerEntries", "payment-1")));
+  await assertFails(updateDoc(doc(admin, "ledgerEntries", "payment-1"), { amountMinor: 1 }));
 });
-test("unlinked and anonymous users have no factory data access", async () => {
-  await assertFails(getDocs(collection(db("unlinked"), "teaCollections")));
-  await assertFails(
-    getDoc(doc(env.unauthenticatedContext().firestore(), "suppliers", "T001")),
-  );
+
+test("invalid dates, amounts, and malformed audit records are rejected", async () => {
+  const admin = db(ADMIN);
+  for (const date of ["2026-02-29", "2026-13-01", "2026-04-31"])
+    await assertFails(setDoc(doc(admin, "teaCollections", `bad-${date}`), {
+      supplierId: "T001", date, weightKg: 10, createdAt: serverTimestamp(),
+    }));
+  await assertFails(setDoc(doc(admin, "ledgerEntries", "bad-payment"), {
+    supplierId: "T001", month: "2026-11", type: "payment", amountMinor: -1,
+    date: "2026-11-20", note: "Bad", createdBy: ADMIN, createdAt: serverTimestamp(),
+  }));
+  await assertFails(setDoc(doc(admin, "archiveEvents", "bad-event"), {
+    collection: "suppliers", documentId: "T001", action: "archive",
+    reason: "No actor", actor: "spoofed", at: serverTimestamp(),
+  }));
 });

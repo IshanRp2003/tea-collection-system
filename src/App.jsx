@@ -26,7 +26,18 @@ function getToday() {
   return `${year}-${month}-${day}`;
 }
 
-function App({ theme, toggleTheme, role = "admin" }) {
+function isRealDate(value) {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
+  const [year, month, day] = value.split("-").map(Number);
+  const date = new Date(Date.UTC(year, month - 1, day));
+  return (
+    date.getUTCFullYear() === year &&
+    date.getUTCMonth() === month - 1 &&
+    date.getUTCDate() === day
+  );
+}
+
+function App({ theme, toggleTheme }) {
   const requests = useLiveList("correctionRequests");
   const [page, setPage] = useState("Dashboard");
 
@@ -104,7 +115,7 @@ function App({ theme, toggleTheme, role = "admin" }) {
           id: document.id,
         }));
 
-        setTeaCollections(list);
+        setTeaCollections(list.filter((record) => !record.archivedAt));
         setCollectionsLoaded(true);
       },
       (error) => {
@@ -234,7 +245,7 @@ function App({ theme, toggleTheme, role = "admin" }) {
 
     const numericWeight = Number(weight);
 
-    if (!selectedSupplier || !collectionDate) {
+    if (!selectedSupplier || !isRealDate(collectionDate)) {
       toast.error("Please select supplier and date.");
       return;
     }
@@ -249,7 +260,7 @@ function App({ theme, toggleTheme, role = "admin" }) {
       return;
     }
 
-    if (!suppliers.some((s) => s.id === selectedSupplier)) {
+    if (!suppliers.some((s) => s.id === selectedSupplier && !s.archivedAt)) {
       toast.error("Please select a registered supplier.");
       return;
     }
@@ -688,18 +699,18 @@ function App({ theme, toggleTheme, role = "admin" }) {
     .toLowerCase();
   const matchingCollectionSuppliers = suppliers.filter(
     (supplier) =>
-      String(supplier.id ?? "")
+      !supplier.archivedAt &&
+      (String(supplier.id ?? "")
         .toLowerCase()
         .includes(normalizedCollectionSearch) ||
-      String(supplier.name ?? "")
-        .toLowerCase()
-        .includes(normalizedCollectionSearch),
+        String(supplier.name ?? "")
+          .toLowerCase()
+          .includes(normalizedCollectionSearch)),
   );
 
   return (
     <Workspace
       model={{
-        role,
         requests,
         page,
         setPage,

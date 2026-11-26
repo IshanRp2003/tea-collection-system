@@ -69,3 +69,19 @@ test("overpayments remain visible and balances never silently clamp to zero", ()
   assert.ok(s.balanceMinor < 0);
   assert.equal(s.status, "Credit / overpaid");
 });
+test("archived deliveries and ledger entries are retained but excluded from active totals", () => {
+  const s = settlement({
+    ...base,
+    records: [
+      ...base.records,
+      { id: "archived-delivery", supplierId: "T001", date: "2026-11-02", weightKg: 50, archivedAt: { seconds: 1 } },
+    ],
+    entries: [
+      ...base.entries,
+      { supplierId: "T001", month: "2026-11", type: "payment", amountMinor: 10000, archivedAt: { seconds: 1 } },
+    ],
+  });
+  assert.equal(s.weightKg, 12.345);
+  assert.equal(s.deliveries.length, 1);
+  assert.equal(s.paidMinor, 50000);
+});

@@ -1,60 +1,41 @@
-# Supplier dashboards, payments, and correction approvals
+# TeaCollect operations and data history
 
-## Enable live use
+## Single administrator
 
-1. Review `firestore.rules`, `firestore.indexes.json`, and these conventions. The application and rules preserve the existing factory admin UID.
-2. Deploy the rules/indexes to the intended project as a separate release step (not performed by this implementation):
+Only Firebase Authentication UID `iOp6gNmStvXnX7IHCbyBkml74AE2` can enter the business UI or access Firestore. The client checks this UID before mounting the workspace. Firestore Rules independently gate every business collection by the same UID; role profiles do not grant access. Unauthenticated and all other authenticated users are denied reads and writes. Legacy `users` and account-link documents are left untouched in Firestore and are no longer used by the application.
 
-   ```sh
-   npx firebase deploy --project YOUR_PROJECT_ID --only "firestore:rules,firestore:indexes"
-   ```
+Do not delete or replace the existing administrator account. To grant the authorized administrator access, sign in with that existing account. The access restriction applies even if an old supplier or staff account remains enabled in Firebase Authentication.
 
-3. Release the matching application build through your usual hosting workflow. Do not deploy these rules alongside an older app: direct correction creation now requires an approved request in the same atomic write.
-4. Create any required sign-in accounts using your existing Firebase Authentication administration process. This app does not create sign-ins or send invitations.
-5. In admin **Account access**, enter the existing Firebase Authentication UID and select **Supplier** plus its supplier ID, or **Staff**. **Remove workspace access** revokes access without deleting history or sign-in accounts. Verify the account identity before linking.
-6. Set the month's LKR rate in **Rates & payments** before recording the first payment.
+## Archive behavior
 
-## Payment conventions
+The **Archive & history** screen supports suppliers, original collection records, and payment/ledger entries. Each archive or restore requires a 3–500 character reason and writes the record change plus an immutable `archiveEvents` document in one Firestore batch. Rules reject an archive state change unless its matching event is present in that same atomic write. Hard deletion is denied.
 
-- One factory-wide LKR rate per calendar month; no supplier-specific or grade-specific pricing.
-- Each entry belongs to an explicitly selected settlement month. The actual transaction date may differ, allowing December payments against November deliveries.
-- Gross earnings = approved final kilograms for the month × monthly rate.
-- Net payable before payments = gross earnings − advances − deductions.
-- Remaining balance = net payable − payments already made. Never record the same advance as both an advance and a payment.
-- Weights normalize to the nearest gram for settlements. Rates and amounts are integer LKR minor units. Gross earnings round once, half up, to the nearest minor unit after monthly weight aggregation.
-- No rate means **Awaiting rate**, not zero earnings. Advances/deductions can precede a rate; payments cannot.
-- The first payment locks the factory-wide rate for the month, including other suppliers. Earlier rate changes recalculate the statement. Approved weight corrections after payment can still change balances; the screens and PDF disclose this.
-- Balances do not roll forward automatically. Negative balances remain visible as credits/overpayments.
-- Entries cannot be edited/deleted. Amount, type, reference/reason, date, month, recorder UID, and timestamp remain in history. Financial reversals, taxes, bank transfers, and automatic payouts are outside this version.
-- An entry form retains its generated document ID across retries. A deliberately reopened form is a new entry: check the ledger before re-entering a payment after an uncertain result.
+- Archived collection records are excluded from dashboard totals, monthly and supplier reports, and Excel/PDF exports. Their original data and correction request/approval history remain stored and available to the administrator.
+- Archived ledger entries are excluded from settlement balances and active ledger history. The archive screen retains their details and audit history.
+- Archiving a supplier prevents new collections and ledger entries for it. It does not archive linked collections or payments; those records remain available to reporting and settlement. Reports continue to include archived suppliers so historic totals remain attributable.
+- Correction requests, approved corrections, monthly rates, and payment-month locks are not archivable in this interface. This preserves the correction and payment chain of evidence and avoids silently changing settled amounts.
+- No archive action cascades to linked documents.
 
-## Correction workflow
+## Collections, corrections, and settlement conventions
 
-1. Supplier (own delivery), staff, or admin submits a proposed weight and reason.
-2. While pending, reports and earnings retain the existing effective weight.
-3. Admin approves or rejects with a review note. Approval writes the immutable correction and review decision in one transaction. Rejection writes only the decision.
-4. Only approved corrections affect totals. Original deliveries and finalized decisions cannot be edited/deleted.
+- One factory-wide LKR rate applies per calendar month. The first payment locks that rate. Payments, advances, and deductions remain append-only; use a separate corrective ledger entry when a financial adjustment is required.
+- Gross earnings use approved final kilograms and integer minor-unit rates. Weights normalize to the nearest gram and monthly gross rounds once, half up.
+- A correction request does not change totals while pending. Approval writes the immutable correction and review decision atomically. Rejection records the review without changing the original collection.
+- Archived deliveries and ledger entries are filtered by the shared settlement calculation as well as by the live application queries, so exports and balance views use the same active set.
 
-There is one request per delivery. Rejected requests remain visible; further disputes require administrator follow-up. Legacy approved corrections remain effective and cannot receive another request. Requester/reviewer UIDs, server timestamps, and review notes remain in stored history.
-
-## Local verification
+## Verification and release
 
 ```sh
-npm run test:unit
 npm run test:rules
-npm run test:ui
+npm run test:unit
+npm run lint
 npm run build
 ```
 
-Rules tests require Java 21+ and download/start Firestore's emulator on first use. They always target `demo-teacollect` and seed only emulated data. Browser tests replace Firebase with local fixtures. No real accounts, rates, payments, corrections, or access profiles are created by these tests.
+Rules tests run against the Firestore emulator using `demo-teacollect`; they do not access production data. After reviewing the updated rules and test results, deploy rules only to the existing project:
 
-## Data model
+```sh
+npx firebase deploy --project teacollect-9cd65 --only firestore:rules
+```
 
-| Collection                             | Purpose                                                                                                                                                   |
-| -------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `users/{uid}`                          | Admin-controlled role (`supplier`, `staff`, `disabled`), supplier ID, updater and timestamp                                                               |
-| `correctionRequests/{collectionId}`    | Original/proposed weight, reason, requester, pending/approved/rejected status, review note, reviewer and timestamps                                       |
-| `collectionCorrections/{collectionId}` | Existing immutable approved-correction format, one per delivery                                                                                           |
-| `monthlyRates/{YYYY-MM}`               | Rate in minor units, LKR currency, updater and timestamp                                                                                                  |
-| `paymentMonths/{YYYY-MM}`              | Immutable first-payment rate lock and recorder/timestamp                                                                                                  |
-| `ledgerEntries/{uuid}`                 | Supplier, settlement month, advance/deduction/payment type, positive integer amount in minor units, actual date, reference/reason, recorder and timestamp |
+The production website is on Netlify. Deploy the UI through its existing Netlify workflow; do not deploy Firebase Hosting. Netlify security headers are configured in `netlify.toml`.
